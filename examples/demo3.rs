@@ -4,12 +4,13 @@ use std::time::Duration;
 
 use axum::{
     Router,
-    extract::{Request, State},
-    http::StatusCode,
+    extract::{FromRequestParts, Request, State},
+    http::{HeaderValue, StatusCode, header::SET_COOKIE},
     middleware::{self, Next},
-    response::Response,
+    response::{IntoResponse, Response},
     routing::get,
 };
+use axum_extra::extract::{CookieJar, cookie::Cookie};
 use tower::ServiceBuilder;
 use tower_http::{
     cors::{Any, CorsLayer},
@@ -29,8 +30,9 @@ async fn main() {
         .unwrap();
 
     let app = Router::new()
-        .route("/", get(async || "hello world"))
+        .route("/", get(async || "hello world").post(handle_visit))
         .layer(middleware::from_fn_with_state(appstate.clone(), handle_mw1))
+        .layer(middleware::from_fn(handle_cookie))
         .layer(
             ServiceBuilder::new()
                 .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
@@ -82,5 +84,50 @@ async fn handle_shutdown() {
     }
 }
 
-// 2.
-//
+// 2. cookie
+#[derive(Clone)]
+struct VisitorId(String);
+
+impl<S: Send + Sync> FromRequestParts<S> for VisitorId {
+    type Rejection = ();
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        parts.extensions.get::<Self>().cloned().ok_or(())
+    }
+}
+
+async fn handle_visit(x: VisitorId) -> impl IntoResponse {
+    x.0
+}
+
+async fn handle_cookie(mut req: Request, next: Next) -> Response {
+    let jar = CookieJar::from_headers(req.headers());
+    let check = jar
+        .get("visitor")
+        .map(|c| c.value())
+        .filter(|v| *v == "world")
+        .map(str::to_owned);
+    let (id, is_new) = match check {
+        Some(id) => (id, false),
+        None => ("yes".to_string(), true),
+    };
+    // if existing
+    req.extensions_mut().insert(VisitorId(id.clone()));
+    let mut res = next.run(req).await;
+    // if new
+    if is_new {
+        let cookie = Cookie::build(("visitor", id))
+            .http_only(true)
+            .same_site(axum_extra::extract::cookie::SameSite::Lax)
+            .secure(true)
+            .path("/")
+            // .max_age(Duration::from_mins(10))
+            .build();
+        if let Ok(x) = HeaderValue::from_str(&cookie.to_string()) {
+            res.headers_mut().append(SET_COOKIE, x);
+        }
+    }
+    res
+}
