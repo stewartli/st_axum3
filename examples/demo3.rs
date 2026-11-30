@@ -4,7 +4,7 @@ use std::{convert::Infallible, time::Duration};
 
 use axum::{
     Extension, Json, Router,
-    extract::{FromRequest, FromRequestParts, Request, State},
+    extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request, State},
     http::{HeaderValue, StatusCode, header::SET_COOKIE},
     middleware::{self, Next},
     response::{
@@ -15,6 +15,7 @@ use axum::{
 };
 use axum_extra::extract::{CookieJar, Multipart, cookie::Cookie};
 use futures::{Stream, stream};
+use tokio::io::AsyncWriteExt;
 use tokio_stream::StreamExt;
 use tower::ServiceBuilder;
 use tower_http::{
@@ -58,6 +59,7 @@ async fn main() {
                 .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, Duration::from_secs(10)))
                 .layer(CorsLayer::new().allow_origin(Any).allow_headers(Any).allow_methods(Any))
                 .layer(CompressionLayer::new())
+                .layer(DefaultBodyLimit::max(1024))
         )
         .layer(Extension(user))
         .with_state(appstate);
@@ -179,9 +181,18 @@ async fn handle_user1(Extension(x): Extension<MyUser>) -> String {
 async fn handle_upload(mut x: Multipart) -> impl IntoResponse {
     let mut res = vec![];
     while let Some(field) = x.next_field().await.unwrap() {
+        // field.chunk();
+        // let name = field.file_name() else { continue };
         let name = field.name().unwrap_or("unknown").to_string();
-        let data = field.bytes().await.unwrap();
+        let mut data = field.bytes().await.unwrap();
         res.push(format!("{}: {}", name, data.len()));
+        match tokio::fs::File::create_new(&name).await {
+            Ok(mut x) => {
+                let _ = x.write_buf(&mut data).await;
+                println!("upload fine");
+            }
+            Err(_) => println!("upload fail"),
+        }
     }
     if res.is_empty() {
         "no file uploaded".to_string()
