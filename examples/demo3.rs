@@ -1,18 +1,24 @@
 // Topic: middleware
 
-use std::time::Duration;
+use std::{convert::Infallible, time::Duration};
 
 use axum::{
-    Router,
-    extract::{FromRequestParts, Request, State},
+    Extension, Json, Router,
+    extract::{FromRequest, FromRequestParts, Request, State},
     http::{HeaderValue, StatusCode, header::SET_COOKIE},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::{
+        IntoResponse, Response, Sse,
+        sse::{Event, KeepAlive},
+    },
     routing::get,
 };
-use axum_extra::extract::{CookieJar, cookie::Cookie};
+use axum_extra::extract::{CookieJar, Multipart, cookie::Cookie};
+use futures::{Stream, stream};
+use tokio_stream::StreamExt;
 use tower::ServiceBuilder;
 use tower_http::{
+    compression::CompressionLayer,
     cors::{Any, CorsLayer},
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
     timeout::TimeoutLayer,
@@ -24,13 +30,18 @@ use tracing::Level;
 async fn main() {
     let apikey = String::from("mykey");
     let appstate = AppState { apikey };
+    let user = MyUser {
+        name: String::new(),
+        email: String::new(),
+    };
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8080")
         .await
         .unwrap();
 
     let app = Router::new()
-        .route("/", get(async || "hello world").post(handle_visit))
+        .route("/", get(async || "hello world").post(handle_visit).put(handle_upload))
+        .route("/usser", get(handle_user).post(handle_user1).put(handle_sse))
         .layer(middleware::from_fn_with_state(appstate.clone(), handle_mw1))
         .layer(middleware::from_fn(handle_cookie))
         .layer(
@@ -46,7 +57,9 @@ async fn main() {
                 .layer(PropagateRequestIdLayer::x_request_id())
                 .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, Duration::from_secs(10)))
                 .layer(CorsLayer::new().allow_origin(Any).allow_headers(Any).allow_methods(Any))
+                .layer(CompressionLayer::new())
         )
+        .layer(Extension(user))
         .with_state(appstate);
 
     axum::serve(listener, app)
@@ -84,7 +97,7 @@ async fn handle_shutdown() {
     }
 }
 
-// 2. cookie
+// 2. cookie middleware
 #[derive(Clone)]
 struct VisitorId(String);
 
@@ -130,4 +143,59 @@ async fn handle_cookie(mut req: Request, next: Next) -> Response {
         }
     }
     res
+}
+
+// 3. custom extractor
+#[derive(serde::Deserialize, Clone)]
+struct MyUser {
+    name: String,
+    email: String,
+}
+
+struct ValidateJson<T>(T);
+
+impl<S> FromRequest<S> for ValidateJson<MyUser>
+where
+    S: Send + Sync,
+{
+    type Rejection = ();
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let Json(user): Json<MyUser> = Json::from_request(req, state).await.map_err(|_| ())?;
+        if user.name.len() < 2 {
+            return Err(());
+        }
+        Ok(Self(user))
+    }
+}
+
+async fn handle_user(ValidateJson(x): ValidateJson<MyUser>) -> String {
+    format!("create user: {} {}", x.name, x.email)
+}
+
+async fn handle_user1(Extension(x): Extension<MyUser>) -> String {
+    format!("create user: {} {}", x.name, x.email)
+}
+
+async fn handle_upload(mut x: Multipart) -> impl IntoResponse {
+    let mut res = vec![];
+    while let Some(field) = x.next_field().await.unwrap() {
+        let name = field.name().unwrap_or("unknown").to_string();
+        let data = field.bytes().await.unwrap();
+        res.push(format!("{}: {}", name, data.len()));
+    }
+    if res.is_empty() {
+        "no file uploaded".to_string()
+    } else {
+        format!("uploaded {}", res.join(", "))
+    }
+}
+
+// 4. sse
+async fn handle_sse() -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let res = stream::repeat_with(|| {
+        Event::default().data(format!("server send: {:?}", std::time::SystemTime::now()))
+    })
+    .map(Ok)
+    .throttle(Duration::from_secs(1));
+    Sse::new(res).keep_alive(KeepAlive::default())
 }

@@ -5,16 +5,18 @@ edition = "2024"
 
 [dependencies]
 axum = "0.8.9"
-axum-extra = { version = "0.12.6", features = ["cookie"] }
+axum-extra = { version = "0.12.6", features = ["cookie", "multipart"] }
 tokio = { version = "1.54.1", features = ["full"] }
 futures = "0.3.34"
 future-utils = "0.12.1"
+tokio-stream = "0.1.19"
 tower = "0.5.3"
 tower-http = { version = "0.7.1", features = [
   "fs",
   "trace",
   "timeout",
   "cors",
+  "compression-gzip",
   "request-id",
 ] }
 tracing = "0.1.44"
