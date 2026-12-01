@@ -1,10 +1,10 @@
 // Topic: middleware
 
-use std::{convert::Infallible, time::Duration};
+use std::{collections::HashMap, convert::Infallible, sync::Arc, time::Duration};
 
 use axum::{
     Extension, Json, Router,
-    extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request, State},
+    extract::{DefaultBodyLimit, FromRef, FromRequest, FromRequestParts, Path, Request, State},
     http::{HeaderValue, StatusCode, header::SET_COOKIE},
     middleware::{self, Next},
     response::{
@@ -29,8 +29,21 @@ use tracing::{Level, Span};
 
 #[tokio::main]
 async fn main() {
-    let apikey = String::from("mykey");
-    let appstate = AppState { apikey };
+    let tasks: Arc<HashMap<&'static str, Arc<dyn MyTask>>> = Arc::new(HashMap::from([
+        ("task1", Arc::new("hello world") as Arc<dyn MyTask>),
+        ("task2", Arc::new(19.31f64)),
+    ]));
+
+    let appstate = AppState {
+        apikey: String::from("mykey"),
+        config: MyConfig { num: 12 },
+        task: Arc::new(12i32),
+        tasks,
+        record: Arc::new(MyRecord {
+            data: ("lucy", "jack"),
+        }),
+    };
+
     let user = MyUser {
         name: String::new(),
         email: String::new(),
@@ -41,8 +54,9 @@ async fn main() {
         .unwrap();
 
     let app = Router::new()
-        .route("/", get(async || "hello world").post(handle_visit).put(handle_upload))
-        .route("/usser", get(handle_user).post(handle_user1).put(handle_sse))
+        .route("/", get(async || "hello world").post(handle_visit).put(handle_upload).delete(handle_task))
+        .route("/usser", get(handle_user).post(handle_user1).put(handle_sse).delete(handle_config))
+        .route("/staff", get(handle_record))
         .layer(middleware::from_fn_with_state(appstate.clone(), handle_mw1))
         .layer(middleware::from_fn(handle_cookie))
         .layer(
@@ -65,6 +79,7 @@ async fn main() {
                 .layer(DefaultBodyLimit::max(1024))
         )
         .layer(Extension(user))
+        // Extension [runtime] vs State [comptime]
         .with_state(appstate);
 
     axum::serve(listener, app)
@@ -75,8 +90,48 @@ async fn main() {
 
 // 1. custom middleware
 #[derive(Clone)]
+struct MyConfig {
+    num: i32,
+}
+
+#[derive(Clone)]
 struct AppState {
     apikey: String,
+    config: MyConfig,
+    task: Arc<dyn MyTask>,
+    tasks: Arc<HashMap<&'static str, Arc<dyn MyTask>>>,
+    record: Arc<MyRecord>,
+}
+
+// state slice
+impl FromRef<AppState> for MyConfig {
+    fn from_ref(input: &AppState) -> Self {
+        input.config.clone()
+    }
+}
+
+async fn handle_config(State(config): State<MyConfig>) -> String {
+    format!("config number = {}", config.num)
+}
+
+// Arc<dyn trait>
+trait MyTask: Send + Sync {
+    fn run(&self, name: &str) -> String {
+        format!("hello => {name}")
+    }
+}
+
+impl<T: Send + Sync> MyTask for T {}
+
+// register
+async fn handle_task(
+    State(s): State<AppState>,
+    Path((x, y)): Path<(String, String)>,
+) -> impl IntoResponse {
+    match s.tasks.get(x.as_str()) {
+        Some(res) => res.run(&y),
+        None => "not supported".to_string(),
+    }
 }
 
 async fn handle_mw1(
@@ -84,6 +139,7 @@ async fn handle_mw1(
     req: Request,
     next: Next,
 ) -> Result<Response, (StatusCode, String)> {
+    x.task.run("act by this staff");
     let key = req.headers().get("x-key").and_then(|v| v.to_str().ok());
     if key != Some(x.apikey.as_str()) {
         return Err((StatusCode::UNAUTHORIZED, "not proper apikey".to_owned()));
@@ -208,7 +264,50 @@ async fn handle_upload(mut x: Multipart) -> impl IntoResponse {
     }
 }
 
-// 4. sse
+// 4. custom state
+struct MyRecord {
+    data: (&'static str, &'static str),
+}
+
+impl FromRef<AppState> for Arc<MyRecord> {
+    fn from_ref(input: &AppState) -> Self {
+        input.record.clone()
+    }
+}
+
+struct MyLimit {
+    mgr: &'static str,
+    staff: &'static str,
+}
+
+impl<S> FromRequestParts<S> for MyLimit
+where
+    S: Send + Sync,
+    Arc<MyRecord>: FromRef<S>,
+{
+    type Rejection = ();
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let record = Arc::<MyRecord>::from_ref(state);
+        let _name = parts
+            .headers
+            .get("x-user")
+            .and_then(|v| v.to_str().ok())
+            .ok_or(());
+        Ok(Self {
+            mgr: record.data.0,
+            staff: record.data.1,
+        })
+    }
+}
+
+async fn handle_record(x: MyLimit) -> String {
+    format!("{} manages {}", x.mgr, x.staff)
+}
+
+// 5. sse
 async fn handle_sse() -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let res = stream::repeat_with(|| {
         Event::default().data(format!("server send: {:?}", std::time::SystemTime::now()))

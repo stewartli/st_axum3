@@ -33,7 +33,7 @@ async fn main() {
     axum::serve(listener, app).await.unwrap();
 }
 
-// 1. tx
+// 1. tx state
 #[derive(serde::Deserialize)]
 struct MyNum {
     num: i32,
@@ -61,4 +61,34 @@ async fn handle_temp() -> impl IntoResponse {
         .render()
         .unwrap(),
     )
+}
+
+// 3. test
+#[cfg(test)]
+mod tests {
+    use axum::{
+        Router,
+        body::{self, Body},
+        http::{Request, StatusCode},
+        routing::get,
+    };
+    use tower::ServiceExt;
+
+    fn create_app() -> Router {
+        Router::new().route("/health", get(async || "hello health"))
+    }
+
+    #[tokio::test]
+    async fn test_health_check() {
+        let req = Request::builder()
+            .uri("/health")
+            .body(Body::empty())
+            .unwrap();
+
+        let res = create_app().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let bytes = body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&bytes[..], b"hello health");
+    }
 }
