@@ -25,7 +25,7 @@ use tower_http::{
     timeout::TimeoutLayer,
     trace::{DefaultOnResponse, TraceLayer},
 };
-use tracing::Level;
+use tracing::{Level, Span};
 
 #[tokio::main]
 async fn main() {
@@ -48,13 +48,16 @@ async fn main() {
         .layer(
             ServiceBuilder::new()
                 .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
-                .layer(TraceLayer::new_for_http().make_span_with(|req: &Request| {
-                    let id = req
-                        .headers()
-                        .get("x-request-id")
-                        .and_then(|v| v.to_str().ok());
-                    tracing::info_span!("request", method = %req.method(), uri = %req.uri(), request_id = id)
-                }).on_response(DefaultOnResponse::new().level(Level::INFO)))
+                .layer(TraceLayer::new_for_http()
+                    .make_span_with(|req: &Request| {
+                        let id = req
+                            .headers()
+                            .get("x-request-id")
+                            .and_then(|v| v.to_str().ok());
+                        tracing::info_span!("request", method = %req.method(), uri = %req.uri(), request_id = id)
+                    })
+                    .on_request(trace_on_req)
+                    .on_response(DefaultOnResponse::new().level(Level::INFO)))
                 .layer(PropagateRequestIdLayer::x_request_id())
                 .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, Duration::from_secs(10)))
                 .layer(CorsLayer::new().allow_origin(Any).allow_headers(Any).allow_methods(Any))
@@ -97,6 +100,10 @@ async fn handle_shutdown() {
         _ = a1 => {},
         _ = a2 => {},
     }
+}
+
+fn trace_on_req(req: &Request, _: &Span) {
+    tracing::info!("request method {} at {}", req.method(), req.uri().path());
 }
 
 // 2. cookie middleware
