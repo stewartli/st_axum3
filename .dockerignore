@@ -1,0 +1,33 @@
+# Rust build artifacts (critical for fast builds)
+target/
+**/*.rs.bk
+
+# Version control
+.git
+.gitignore
+
+# Docker files
+Dockerfile*
+docker-compose*
+.dockerignore
+
+# Environment variables & secrets
+.env
+.env.*
+*.pem
+*.key
+
+# IDE & OS files
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Documentation & CI/CD
+README.md
+LICENSE
+.github/
+docs/
+
+

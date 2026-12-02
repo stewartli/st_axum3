@@ -4,12 +4,22 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+# utils
+dotenvy = "0.15.7"
+thiserror = "2.0.21"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+chrono = { version = "0.4.45", features = ["serde"] }
+# auth
+argon2 = { version = "0.6.0", features = ["getrandom"] }
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
+# backend
 axum = "0.8.9"
 axum-extra = { version = "0.12.6", features = ["cookie", "multipart"] }
 askama = "0.16.1"
-tokio = { version = "1.54.1", features = ["full"] }
 futures = "0.3.34"
 future-utils = "0.12.1"
+tokio = { version = "1.54.1", features = ["full"] }
 tokio-stream = "0.1.19"
 tower = "0.5.3"
 tower-http = { version = "0.7.1", features = [
@@ -22,6 +32,11 @@ tower-http = { version = "0.7.1", features = [
 ] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-thiserror = "2.0.21"
+sqlx = { version = "0.9.1", features = [
+  "runtime-tokio",
+  "tls-rustls-ring-webpki",
+  "postgres",
+  "macros",
+  "chrono",
+  "migrate",
+] }
