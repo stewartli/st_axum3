@@ -15,13 +15,17 @@ argon2 = { version = "0.6.0", features = ["getrandom"] }
 jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 # backend
 axum = "0.8.9"
-axum-extra = { version = "0.12.6", features = ["cookie", "multipart"] }
+axum-extra = { version = "0.12.6", features = [
+  "cookie",
+  "multipart",
+  "with-rejection",
+] }
 askama = "0.16.1"
 futures = "0.3.34"
 future-utils = "0.12.1"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-stream = "0.1.19"
-tower = "0.5.3"
+tower = { version = "0.5.3", features = ["timeout"] }
 tower-http = { version = "0.7.1", features = [
   "fs",
   "trace",
@@ -29,6 +33,7 @@ tower-http = { version = "0.7.1", features = [
   "cors",
   "compression-gzip",
   "request-id",
+  "catch-panic",
 ] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
