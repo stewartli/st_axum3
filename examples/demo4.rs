@@ -1,4 +1,4 @@
-// Topic: channel
+// Topic: state
 
 use askama::Template;
 use axum::{
