@@ -2617,6 +2617,7 @@ dependencies = [
  "dotenvy",
  "future-utils",
  "futures 0.3.34",
+ "http-body-util",
  "jsonwebtoken",
  "serde",
  "serde_json",
