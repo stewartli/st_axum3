@@ -11,10 +11,17 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use sqlx::{
+    AssertSqlSafe, FromRow,
+    postgres::{PgPoolOptions, PgRow},
+};
 use tower_http::set_header::SetResponseHeaderLayer;
 
 #[tokio::main]
 async fn main() {
+    let db = PgPoolOptions::new().connect("url").await.unwrap();
+    let _users = handle_db::<User>(&db).await.unwrap();
+
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8080")
         .await
         .unwrap();
@@ -22,11 +29,13 @@ async fn main() {
     let app = Router::new()
         .route("/", get(async || "hello world").post(handle_login))
         .route("/{role}/{job}", get(handle_job))
+        .layer(middleware::map_response(handle_res))
         .layer(middleware::from_fn(handle_header))
         .layer(SetResponseHeaderLayer::if_not_present(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static("default-src 'self'"),
         ))
+        .method_not_allowed_fallback(async || "not allowed")
         .into_make_service_with_connect_info::<SocketAddr>();
 
     axum::serve(listener, app)
@@ -121,6 +130,7 @@ impl<S: Send + Sync> FromRequestParts<S> for MyClient {
         parts: &mut axum::http::request::Parts,
         _state: &S,
     ) -> Result<Self, Self::Rejection> {
+        // parts.extract::<User>().await;
         let res = parts
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
@@ -152,6 +162,10 @@ async fn handle_header(req: Request, next: Next) -> Response {
     res
 }
 
+async fn handle_res(res: Response) -> Response {
+    res
+}
+
 // use tokio_util::sync::CancellationToken;
 async fn handle_signal() {
     let a1 = async { tokio::signal::ctrl_c().await.unwrap() };
@@ -168,4 +182,43 @@ async fn handle_signal() {
         _ = a1 => {},
         _ = a2 => {},
     }
+}
+
+#[allow(unused)]
+async fn handle_watch() {
+    let (tx, mut rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+        let _ = tx.send(true);
+    });
+    tokio::select! {
+        _ = rx.changed() => println!("signalled, value = {}", *rx.borrow()),
+        _ = tokio::time::sleep(tokio::time::Duration::from_secs(3)) => println!("timed out"),
+    }
+}
+
+#[allow(unused)]
+async fn handle_sql(db: &sqlx::PgPool, x: &str) -> std::io::Result<()> {
+    let res = std::fs::read_to_string(x)?;
+    for stmt in res.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+        sqlx::query(AssertSqlSafe(stmt)).execute(db).await.unwrap();
+    }
+    Ok(())
+}
+
+#[allow(unused)]
+#[derive(sqlx::FromRow)]
+struct User {
+    id: i64,
+    name: String,
+    address: String,
+}
+
+async fn handle_db<T>(db: &sqlx::PgPool) -> sqlx::Result<Vec<T>>
+where
+    T: for<'a> FromRow<'a, PgRow> + Unpin + Send,
+{
+    sqlx::query_as("select id, name, address from users")
+        .fetch_all(db)
+        .await
 }
