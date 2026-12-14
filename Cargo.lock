@@ -3067,6 +3067,7 @@ dependencies = [
  "pin-project-lite",
  "sync_wrapper",
  "tokio 1.54.1",
+ "tokio-util",
  "tower-layer",
  "tower-service",
  "tracing",
