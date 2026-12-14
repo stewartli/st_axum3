@@ -1,6 +1,7 @@
 // Topic: service
 
 use std::{
+    collections::HashMap,
     convert::Infallible,
     future::{Ready, ready},
     pin::Pin,
@@ -24,6 +25,8 @@ use tower::{Service, ServiceBuilder, ServiceExt, limit::GlobalConcurrencyLimitLa
 
 #[tokio::main]
 async fn main() {
+    run_task().await;
+
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8080")
         .await
         .unwrap();
@@ -178,4 +181,74 @@ async fn handle_test() {
     // Router is service
     let app = Router::new();
     app.oneshot(req).await;
+}
+
+// 4. tokio channel
+enum MyJob {
+    Set {
+        key: String,
+        val: String,
+    },
+    Get {
+        key: String,
+        out: tokio::sync::oneshot::Sender<Option<String>>,
+    },
+}
+
+struct MyTask {
+    data: HashMap<String, String>,
+}
+
+impl MyTask {
+    fn handle(&mut self, job: MyJob) {
+        match job {
+            MyJob::Set { key, val } => {
+                self.data.insert(key, val);
+            }
+            MyJob::Get { key, out } => {
+                let val = self.data.get(&key).cloned();
+                let _ = out.send(val);
+            }
+        }
+    }
+    async fn get(
+        tx: &tokio::sync::mpsc::Sender<MyJob>,
+        key: String,
+    ) -> Option<tokio::sync::oneshot::Receiver<Option<String>>> {
+        let (out, res) = tokio::sync::oneshot::channel();
+        tx.send(MyJob::Get { key, out }).await.ok()?;
+        Some(res)
+    }
+    async fn run(mut self, mut rx: tokio::sync::mpsc::Receiver<MyJob>) -> Self {
+        // give it back when rx recv None
+        while let Some(job) = rx.recv().await {
+            self.handle(job);
+        }
+        self
+    }
+}
+
+async fn run_task() {
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    let a1 = tokio::spawn(
+        MyTask {
+            data: HashMap::default(),
+        }
+        .run(rx),
+    );
+
+    tx.send(MyJob::Set {
+        key: "mas".to_string(),
+        val: "entry.R".to_string(),
+    })
+    .await
+    .unwrap();
+
+    if let Some(orx) = MyTask::get(&tx, "mas".to_string()).await {
+        println!("Result: {:?}", orx.await.unwrap());
+    }
+
+    drop(tx);
+    let a2 = a1.await.unwrap();
+    println!("Final data: {:?}", a2.data);
 }
